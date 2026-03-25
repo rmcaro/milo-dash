@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Milo Dash</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0a0a;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Courier New', monospace;
+      color: #fff;
+      user-select: none;
+    }
+    h1 {
+      font-size: 2rem;
+      letter-spacing: 6px;
+      text-transform: uppercase;
+      color: #e8c84a;
+      margin-bottom: 16px;
+      text-shadow: 0 0 12px #e8c84a88;
+    }
+    #game-area {
+      position: relative;
+    }
+    canvas {
+      display: block;
+      border: 2px solid #333;
+      background: #111;
+    }
+    #ui {
+      position: absolute;
+      top: 10px;
+      left: 0;
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      padding: 0 14px;
+      pointer-events: none;
+    }
+    #score-display {
+      font-size: 1.1rem;
+      color: #e8c84a;
+      text-shadow: 0 0 6px #e8c84a88;
+    }
+    #pause-btn {
+      pointer-events: all;
+      background: #222;
+      border: 1px solid #555;
+      color: #ccc;
+      padding: 4px 12px;
+      font-family: inherit;
+      font-size: 0.85rem;
+      cursor: pointer;
+      letter-spacing: 2px;
+      transition: background 0.1s, color 0.1s;
+    }
+    #pause-btn:hover { background: #333; color: #fff; }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0,0,0,0.72);
+      gap: 14px;
+    }
+    #overlay.hidden { display: none; }
+    #overlay h2 {
+      font-size: 2rem;
+      letter-spacing: 4px;
+      color: #e8c84a;
+      text-shadow: 0 0 10px #e8c84a;
+    }
+    #overlay p { font-size: 0.95rem; color: #aaa; letter-spacing: 1px; }
+    #overlay .final-score { font-size: 1.3rem; color: #fff; }
+    #overlay button {
+      margin-top: 6px;
+      background: #e8c84a;
+      border: none;
+      color: #111;
+      padding: 8px 28px;
+      font-family: inherit;
+      font-size: 1rem;
+      letter-spacing: 3px;
+      cursor: pointer;
+      font-weight: bold;
+      transition: background 0.1s;
+    }
+    #overlay button:hover { background: #f5d96a; }
+    #leaderboard {
+      width: 420px;
+      margin-top: 18px;
+    }
+    #leaderboard h3 {
+      font-size: 0.9rem;
+      letter-spacing: 4px;
+      color: #888;
+      text-align: center;
+      margin-bottom: 8px;
+    }
+    #leaderboard ol {
+      list-style: none;
+      padding: 0;
+    }
+    #leaderboard li {
+      display: flex;
+      justify-content: space-between;
+      padding: 3px 10px;
+      font-size: 0.85rem;
+      border-bottom: 1px solid #1e1e1e;
+      color: #ccc;
+    }
+    #leaderboard li:first-child { color: #e8c84a; font-weight: bold; }
+    #leaderboard li .rank { color: #555; margin-right: 8px; }
+    #hint { font-size: 0.78rem; color: #444; margin-top: 6px; letter-spacing: 1px; }
+  </style>
+</head>
+<body>
+  <h1>Milo Dash</h1>
+  <div id="game-area">
+    <canvas id="canvas" width="560" height="200"></canvas>
+    <div id="ui">
+      <div id="score-display">SCORE: <span id="score">0</span></div>
+      <button id="pause-btn">PAUSE</button>
+    </div>
+    <div id="overlay">
+      <h2 id="overlay-title">GAME OVER</h2>
+      <div class="final-score" id="overlay-score"></div>
+      <p id="overlay-sub"></p>
+      <button id="restart-btn">PLAY</button>
+      <div id="leaderboard">
+        <h3>— LEADERBOARD —</h3>
+        <ol id="lb-list"></ol>
+      </div>
+    </div>
+  </div>
+  <p id="hint">SPACE / CLICK / TAP to jump</p>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const overlay = document.getElementById('overlay');
+    const overlayTitle = document.getElementById('overlay-title');
+    const overlayScore = document.getElementById('overlay-score');
+    const overlaySub = document.getElementById('overlay-sub');
+    const restartBtn = document.getElementById('restart-btn');
+    const pauseBtn = document.getElementById('pause-btn');
+    const lbList = document.getElementById('lb-list');
+
+    const W = canvas.width, H = canvas.height;
+    const GROUND = H - 36;
+    const CUBE_SIZE = 28;
+    const GRAVITY = 0.55;
+    const JUMP_FORCE = -11.5;
+    const SPIKE_W = 18, SPIKE_H = 24;
+    const SPIKE_BASE_SPEED = 4.2;
+    const SPIKE_SPEED_INC = 0.0006;
+    const SPIKE_MIN_GAP = 180;
+    const SPIKE_MAX_GAP = 360;
+
+    let cube, spikes, score, frame, speed, gameOver, paused, started;
+    let groundOffset = 0;
+    const GROUND_TILE = 40;
+
+    function init() {
+      cube = { x: 80, y: GROUND - CUBE_SIZE, vy: 0, onGround: true, jumping: false };
+      spikes = [];
+      score = 0;
+      frame = 0;
+      speed = SPIKE_BASE_SPEED;
+      gameOver = false;
+      paused = false;
+      started = false;
+      groundOffset = 0;
+      spawnSpike(W + 80);
+      scoreEl.textContent = '0';
+      overlay.classList.remove('hidden');
+      overlayTitle.textContent = 'MILO DASH';
+      overlayScore.textContent = '';
+      overlaySub.textContent = 'jump over the spikes!';
+      restartBtn.textContent = 'PLAY';
+      pauseBtn.textContent = 'PAUSE';
+    }
+
+    function spawnSpike(x) {
+      spikes.push({ x });
+    }
+
+    function scheduleNextSpike() {
+      const lastX = spikes.length ? spikes[spikes.length - 1].x : W + 80;
+      const gap = SPIKE_MIN_GAP + Math.random() * (SPIKE_MAX_GAP - SPIKE_MIN_GAP);
+      spawnSpike(lastX + gap);
+    }
+
+    function jump() {
+      if (gameOver) return;
+      if (!started) {
+        started = true;
+        overlay.classList.add('hidden');
+        paused = false;
+      }
+      if (paused) return;
+      if (cube.onGround) {
+        cube.vy = JUMP_FORCE;
+        cube.onGround = false;
+      }
+    }
+
+    function togglePause() {
+      if (gameOver || !started) return;
+      paused = !paused;
+      pauseBtn.textContent = paused ? 'RESUME' : 'PAUSE';
+      if (!paused) requestAnimationFrame(loop);
+    }
+
+    function saveScore(s) {
+      let lb = JSON.parse(localStorage.getItem('milodash_lb') || '[]');
+      lb.push(s);
+      lb.sort((a, b) => b - a);
+      lb = lb.slice(0, 8);
+      localStorage.setItem('milodash_lb', JSON.stringify(lb));
+      return lb;
+    }
+
+    function renderLeaderboard(lb) {
+      lbList.innerHTML = '';
+      lb.forEach((s, i) => {
+        const li = document.createElement('li');
+        li.innerHTML = `<span><span class="rank">#${i + 1}</span></span><span>${s}</span>`;
+        lbList.appendChild(li);
+      });
+    }
+
+    function endGame() {
+      gameOver = true;
+      const lb = saveScore(score);
+      overlayTitle.textContent = 'GAME OVER';
+      overlayScore.textContent = `SCORE: ${score}`;
+      overlaySub.textContent = score === lb[0] ? 'NEW HIGH SCORE!' : `BEST: ${lb[0]}`;
+      restartBtn.textContent = 'RETRY';
+      renderLeaderboard(lb);
+      overlay.classList.remove('hidden');
+    }
+
+    function update() {
+      frame++;
+      speed = SPIKE_BASE_SPEED + frame * SPIKE_SPEED_INC;
+      groundOffset = (groundOffset + speed) % GROUND_TILE;
+
+      // cube physics
+      cube.vy += GRAVITY;
+      cube.y += cube.vy;
+      if (cube.y >= GROUND - CUBE_SIZE) {
+        cube.y = GROUND - CUBE_SIZE;
+        cube.vy = 0;
+        cube.onGround = true;
+      }
+
+      // spikes
+      for (let s of spikes) s.x -= speed;
+      spikes = spikes.filter(s => s.x > -SPIKE_W - 10);
+
+      // ensure there's always a next spike queued
+      const lastSpike = spikes[spikes.length - 1];
+      if (!lastSpike || lastSpike.x < W + 20) scheduleNextSpike();
+
+      // collision
+      for (let s of spikes) {
+        const sx = s.x, sy = GROUND - SPIKE_H;
+        const cx = cube.x, cy = cube.y;
+        const margin = 4;
+        if (
+          cx + CUBE_SIZE - margin > sx + 2 &&
+          cx + margin < sx + SPIKE_W - 2 &&
+          cy + CUBE_SIZE - margin > sy + 4 &&
+          cy + margin < GROUND
+        ) {
+          endGame();
+          return;
+        }
+      }
+
+      score = Math.floor(frame / 6);
+      scoreEl.textContent = score;
+    }
+
+    function drawGround() {
+      ctx.fillStyle = '#2a2a2a';
+      ctx.fillRect(0, GROUND, W, H - GROUND);
+      ctx.strokeStyle = '#444';
+      ctx.lineWidth = 1;
+      for (let x = -groundOffset; x < W; x += GROUND_TILE) {
+        ctx.beginPath();
+        ctx.moveTo(x, GROUND);
+        ctx.lineTo(x, H);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#555';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, GROUND);
+      ctx.lineTo(W, GROUND);
+      ctx.stroke();
+    }
+
+    function drawCube() {
+      const x = cube.x, y = cube.y;
+      // shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      ctx.fillRect(x + 4, GROUND, CUBE_SIZE - 4, 4);
+      // body
+      ctx.fillStyle = '#5b9cf6';
+      ctx.fillRect(x, y, CUBE_SIZE, CUBE_SIZE);
+      // highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.fillRect(x + 3, y + 3, CUBE_SIZE - 6, 5);
+      ctx.fillRect(x + 3, y + 3, 5, CUBE_SIZE - 6);
+      // outline
+      ctx.strokeStyle = '#3a7fe0';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x, y, CUBE_SIZE, CUBE_SIZE);
+    }
+
+    function drawSpike(s) {
+      const sx = s.x, sy = GROUND - SPIKE_H;
+      ctx.fillStyle = '#e85555';
+      ctx.beginPath();
+      ctx.moveTo(sx, GROUND);
+      ctx.lineTo(sx + SPIKE_W / 2, sy);
+      ctx.lineTo(sx + SPIKE_W, GROUND);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#c03030';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // inner highlight
+      ctx.fillStyle = 'rgba(255,180,180,0.25)';
+      ctx.beginPath();
+      ctx.moveTo(sx + 4, GROUND - 4);
+      ctx.lineTo(sx + SPIKE_W / 2, sy + 5);
+      ctx.lineTo(sx + SPIKE_W - 4, GROUND - 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+      // bg lines
+      ctx.strokeStyle = '#161616';
+      ctx.lineWidth = 1;
+      for (let y = 0; y < GROUND; y += 40) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+      drawGround();
+      spikes.forEach(drawSpike);
+      drawCube();
+    }
+
+    let raf;
+    function loop() {
+      if (paused || gameOver) return;
+      update();
+      draw();
+      raf = requestAnimationFrame(loop);
+    }
+
+    // controls
+    document.addEventListener('keydown', e => {
+      if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); jump(); }
+      if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
+    });
+    canvas.addEventListener('click', jump);
+    canvas.addEventListener('touchstart', e => { e.preventDefault(); jump(); }, { passive: false });
+    restartBtn.addEventListener('click', () => { init(); });
+    pauseBtn.addEventListener('click', togglePause);
+
+    // draw initial static frame
+    function drawStatic() {
+      ctx.clearRect(0, 0, W, H);
+      ctx.strokeStyle = '#161616'; ctx.lineWidth = 1;
+      for (let y = 0; y < GROUND; y += 40) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+      drawGround();
+      // draw a spike preview
+      const preview = { x: W - 120 };
+      drawSpike(preview);
+      // draw cube
+      cube = { x: 80, y: GROUND - CUBE_SIZE, vy: 0, onGround: true };
+      drawCube();
+    }
+
+    init();
+    drawStatic();
+
+    // show leaderboard on start screen
+    const existingLb = JSON.parse(localStorage.getItem('milodash_lb') || '[]');
+    if (existingLb.length) renderLeaderboard(existingLb);
+  </script>
+</body>
+</html>
